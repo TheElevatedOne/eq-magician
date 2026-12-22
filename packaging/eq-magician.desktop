@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=EQ Magician
+GenericName=Room Acoustics Analyzer
+Comment=Measure, analyse and equalise loudspeakers and rooms
+Exec=eq-magician %F
+Icon=eq-magician
+Terminal=false
+Categories=AudioVideo;Audio;Engineering;
+Keywords=room;acoustics;measurement;EQ;REW;RT60;RTA;SPL;
+MimeType=application/x-eq-magician-session;
