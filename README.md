@@ -51,6 +51,10 @@ are included; nothing is locked behind a licence.
   (Schroeder integration with Lundeby noise compensation). Also spectrogram and waterfall (CSD) views.
 - **Distortion**: H2–H9 and THD separated from the sweep's impulse response. The test suite checks the second
   harmonic level within 0.5 dB.
+- **Stepped sine** (`eqmctl stepped`): one steady tone per step, each analysed on its own: THD, THD+N, noise and
+  H2-H9 against frequency, or against level at one frequency. For loopback tests of a DAC, an amplifier or an
+  interface, where a sweep's harmonics drown in noise. The analysis reads -52.0 dB and -70.0 dB harmonics to
+  0.05 dB in the tests and has its own floor under -150 dB.
 - **EQ**: a target curve with level, bass boost, tilt, speaker roll-offs and house curve files, plus automatic
   parametric EQ (greedy placement, then Levenberg-Marquardt) with limits for boost, cut, Q and filter count.
   Filters can be edited by hand. Export to Equalizer APO, CamillaDSP, EasyEffects, a PipeWire filter-chain module,
@@ -268,7 +272,8 @@ come from it.
   made with a microphone. PortAudio was not run at all. Please report problems with your interface.
 - Windows and macOS builds have not been tried yet. The code avoids Linux-only APIs, and PortAudio is the
   backend there.
-- There is no multi-subwoofer optimiser, no MLS or stepped-sine measurement, and no scope view.
+- There is no multi-subwoofer optimiser, no MLS measurement and no scope view. Stepped sine is in `eqmctl` only,
+  not in the GUI yet.
 
 ## License
 

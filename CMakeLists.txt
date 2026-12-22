@@ -41,6 +41,7 @@ add_library(eqmcore STATIC
   src/core/analysis.cpp
   src/core/decay.cpp
   src/core/distortion.cpp
+  src/core/stepped.cpp
   src/core/autoeq.cpp
   src/core/arith.cpp
   src/core/roomsim.cpp
@@ -115,6 +116,9 @@ target_link_libraries(eqmctl PRIVATE eqmaudio)
 target_compile_definitions(eqmctl PRIVATE EQM_VERSION="${PROJECT_VERSION}")
 target_compile_options(eqmctl PRIVATE ${EQM_WARN})
 install(TARGETS eqmctl RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES completions/eqmctl.bash DESTINATION ${CMAKE_INSTALL_DATADIR}/bash-completion/completions RENAME eqmctl)
+install(FILES completions/_eqmctl DESTINATION ${CMAKE_INSTALL_DATADIR}/zsh/site-functions)
+install(FILES completions/eqmctl.fish DESTINATION ${CMAKE_INSTALL_DATADIR}/fish/vendor_completions.d)
 
 if(EQM_BUILD_GUI)
   pkg_check_modules(GTK3 QUIET IMPORTED_TARGET gtk+-3.0)
@@ -174,5 +178,8 @@ endif()
 
 if(UNIX AND NOT APPLE)
   install(FILES packaging/eq-magician.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+  install(FILES completions/eq-magician.bash DESTINATION ${CMAKE_INSTALL_DATADIR}/bash-completion/completions RENAME eq-magician)
+  install(FILES completions/_eq-magician DESTINATION ${CMAKE_INSTALL_DATADIR}/zsh/site-functions)
+  install(FILES completions/eq-magician.fish DESTINATION ${CMAKE_INSTALL_DATADIR}/fish/vendor_completions.d)
   install(DIRECTORY packaging/icons/ DESTINATION ${CMAKE_INSTALL_DATADIR}/icons)
 endif()

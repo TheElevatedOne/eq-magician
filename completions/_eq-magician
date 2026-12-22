@@ -1,0 +1,9 @@
+#compdef eq-magician
+# zsh completion for eq-magician
+_arguments \
+    '--demo[start with simulated measurements]' \
+    '--screenshot[render every view and tool window to a folder]:folder:_files -/' \
+    '--self-test[click through the GUI with the simulated audio backend]:folder:_files -/' \
+    '--version[print the version]' \
+    '--help[show the usage]' \
+    '*:session, response or impulse file:_files -g "*.(eqm|txt|frd|csv|wav)"'

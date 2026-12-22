@@ -113,6 +113,34 @@ eqmctl measure --backend sim --timing loopback -o demo.eqm
 eqmctl distortion demo.eqm
 ```
 
+## Stepped-sine distortion
+
+A sweep gives the harmonics quickly; a stepped sine gives THD+N and the noise as well, and still reads harmonics
+100 dB under the tone. Each step is a steady tone that is given time to settle and then analysed on its own.
+Low tones are held until 20 cycles fit in the analysed part.
+
+```sh
+eqmctl stepped                                   # 20 Hz-20 kHz, 3 tones per octave, at -12 dBFS
+eqmctl stepped --start 100 --end 10000 --ppo 6 --level -3 -o thd.csv
+eqmctl stepped --level-sweep --freq 1000 --from-level -60 --step 3 --level 0
+eqmctl stepped --backend sim --out-ch 2 --in 2 --in-channels 2   # the simulator's clean loopback
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--start HZ --end HZ --ppo N` | Frequency run: first and last tone, tones per octave (default 20, 20000, 3) |
+| `--level DBFS` | Level of the tones, or the top level of a level run (default -12) |
+| `--level-sweep` | Level run at one frequency instead of a frequency run |
+| `--freq HZ --from-level DBFS --step DB` | Level run: the tone, its lowest level and the step (default 1000, -60, 3) |
+| `--dwell S --settle S` | Analysed time per tone and the time played before it (default 0.3 and 0.15) |
+| `--harmonics N` | Highest harmonic, 2 to 20 (default 9). Harmonics above the Nyquist frequency are left out |
+| `--out-ch N --in N` | Output and input channel, counted from 1 |
+| `-o FILE.csv` | Write CSV with every harmonic (`-o -` prints it); without it a table with H2-H5 is printed |
+
+The levels are dBFS where a full-scale sine is 0 dB, or dB SPL once the input is calibrated. THD is the harmonics
+against the fundamental, THD+N everything but the fundamental, and Noise what is neither. A warning is printed when
+the input clipped or a tone arrived under -90 dBFS.
+
 ## Headphones (squig.link databases)
 
 `LOCATION` is a squig.link site (`https://squig.link/`, `https://<reviewer>.squig.link/`), its data folder,

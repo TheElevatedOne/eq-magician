@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+* New: `eqmctl stepped`, a stepped-sine distortion measurement. It plays one tone per step, finds the delay from a
+  chirp at the start and reports THD, THD+N, noise and the harmonics for each tone, as a table or CSV. Steps go
+  over frequency (`--start --end --ppo`) or over level at one frequency (`--level-sweep --freq --from-level --step`).
+* New: shell completions for `eqmctl` and `eq-magician` (bash, zsh, fish), installed with the program.
 * Tests: the PipeWire and PulseAudio stream code now runs in `ctest`, through a null sink in a private PipeWire
   that knows no hardware (`tests/private-pipewire.sh`, `tests/loopback-test.sh`). Both backends return a sweep at
   the played level, flat within 0.05 dB.

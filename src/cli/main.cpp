@@ -20,6 +20,7 @@
 #include "decay.hpp"
 #include "headphones.hpp"
 #include "distortion.hpp"
+#include "stepped.hpp"
 #include "io.hpp"
 #include "measure.hpp"
 #include "roomsim.hpp"
@@ -41,6 +42,8 @@ Audio:
   backends                         list compiled-in audio backends
   devices                          list input and output devices
   measure -o SESSION               measure a log sweep, add the result(s) to SESSION
+  stepped [-o FILE.csv]            stepped-sine distortion: THD, THD+N, noise and harmonics per tone
+                                   (--start F --end F --ppo N, or --level-sweep --freq F --from-level DB --step DB)
   spl [--seconds S]                SPL meter on the input
   rta [--seconds S]                real time analyser on the input (prints THD, levels)
   generate [--type T] [--seconds S] play a test signal
@@ -99,7 +102,7 @@ struct Args {
     }
 };
 
-const char* kFlags[] = {"--eq", "--save", "--third", "--keep-pre", "--normalise", "--no-shelves", "--shelves", "--peak"};
+const char* kFlags[] = {"--eq", "--save", "--third", "--keep-pre", "--normalise", "--no-shelves", "--shelves", "--peak", "--level-sweep"};
 
 Args parse(int argc, char** argv, int from) {
     Args a;
@@ -381,6 +384,68 @@ int cmdDistortion(const Args& a) {
         auto rel = [&](int k) { return d.harmonicDb[size_t(k - 2)][i] - d.fundamentalDb[i]; };
         std::printf("%-9.1f %8.1f %7.3f %7.1f %7.1f %7.1f\n", d.f[i], d.fundamentalDb[i], d.thdPct[i], rel(2), rel(3), rel(4));
     }
+    return 0;
+}
+
+int cmdStepped(const Args& a, const AppSettings& s) {
+    std::string err;
+    auto b = backendFor(a, s, err);
+    if (!b) return fail(err);
+    audio::SteppedRequest r;
+    r.outDevice = a.get("--out-dev", s.outputDevice);
+    r.inDevice = a.get("--in-dev", s.inputDevice);
+    auto& m = r.settings;
+    m.sampleRate = a.num("--rate", s.sampleRate);
+    m.fStart = a.num("--start", m.fStart);
+    m.fEnd = a.num("--end", m.fEnd);
+    m.pointsPerOctave = int(a.num("--ppo", m.pointsPerOctave));
+    m.levelDbfs = a.num("--level", m.levelDbfs);
+    m.levelSweep = a.has("--level-sweep");
+    m.levelFreq = a.num("--freq", m.levelFreq);
+    m.levelStartDbfs = a.num("--from-level", m.levelStartDbfs);
+    m.levelStepDb = a.num("--step", m.levelStepDb);
+    m.dwellS = a.num("--dwell", m.dwellS);
+    m.settleS = a.num("--settle", m.settleS);
+    m.maxOrder = int(a.num("--harmonics", m.maxOrder));
+    m.outChannel = int(a.num("--out-ch", 1)) - 1;
+    if (a.has("--in")) {
+        auto in = parseChannels(a.get("--in"));
+        if (in.size() != 1) return fail("stepped measures one input: --in N");
+        m.inChannel = in[0];
+    }
+    m.inputCalDb = a.num("--spl-cal", s.splCalDb);
+    r.outChannels = int(a.num("--out-channels", channelsFor(*b, r.outDevice, false, s.outputChannels)));
+    r.inChannels = int(a.num("--in-channels", channelsFor(*b, r.inDevice, true, s.inputChannels)));
+    if (!checkSteppedSettings(m, err)) return fail(err);
+    SteppedStimulus st = buildSteppedStimulus(m, r.outChannels);
+    if (m.levelSweep)
+        std::fprintf(stderr, "Stepped sine with %s: %.0f Hz, %.1f to %.1f dBFS in %zu steps, %.1f s\n", b->name().c_str(),
+                     m.levelFreq, m.levelStartDbfs, m.levelDbfs, st.steps.size(), double(st.recordFrames) / m.sampleRate);
+    else
+        std::fprintf(stderr, "Stepped sine with %s: %.0f-%.0f Hz in %zu steps at %.1f dBFS, %.1f s\n", b->name().c_str(),
+                     st.steps.front().freq, st.steps.back().freq, st.steps.size(), m.levelDbfs,
+                     double(st.recordFrames) / m.sampleRate);
+    SteppedResult res;
+    bool ok = audio::runSteppedMeasurement(*b, r, res,
+                                           [](double p) {
+                                               std::fprintf(stderr, "\r  %3.0f%%", p * 100);
+                                               return !gStop.load();
+                                           },
+                                           err);
+    std::fprintf(stderr, "\n");
+    if (!ok) return fail(err);
+    if (!res.warning.empty()) std::fprintf(stderr, "warning: %s\n", res.warning.c_str());
+    std::fprintf(stderr, "Delay %.1f ms, input peak %.1f dBFS\n", res.delayMs, res.peakDbfs);
+    std::string out = a.get("-o");
+    if (out.empty() || out == "-") {
+        std::fputs(out.empty() ? steppedTable(res).c_str() : steppedCsv(res).c_str(), stdout);
+        return 0;
+    }
+    FILE* f = std::fopen(out.c_str(), "w");
+    if (!f) return fail("cannot write " + out);
+    std::fputs(steppedCsv(res).c_str(), f);
+    std::fclose(f);
+    std::fprintf(stderr, "Saved %s\n", out.c_str());
     return 0;
 }
 
@@ -997,6 +1062,7 @@ int main(int argc, char** argv) {
     if (cmd == "minphase") return cmdMinPhase(a);
     if (cmd == "remove") return cmdRemove(a);
     if (cmd == "roomsim") return cmdRoomSim(a);
+    if (cmd == "stepped") return cmdStepped(a, s);
     if (cmd == "spl") return cmdSpl(a, s);
     if (cmd == "rta") return cmdRta(a, s);
     if (cmd == "generate") return cmdGenerate(a, s);

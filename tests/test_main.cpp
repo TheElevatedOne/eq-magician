@@ -1,4 +1,5 @@
 // Unit tests for the measurement and analysis engine (no audio hardware involved).
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -6,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "stepped.hpp"
 #include "analysis.hpp"
 #include "arith.hpp"
 #include "audio.hpp"
@@ -251,6 +253,164 @@ TEST(harmonicDistortionLevels) {
     CHECK_NEAR(d.harmonicDb[0][i1k] - d.fundamentalDb[i1k], expect, 0.5);
     CHECK(d.harmonicDb[1][i1k] - d.fundamentalDb[i1k] < expect - 30);  // no third harmonic
     CHECK_NEAR(d.thdPct[i1k], 100 * k * A / 2, 0.02);
+}
+
+TEST(steppedSineGrid) {
+    SteppedSettings s;
+    auto f = steppedFrequencies(s);
+    CHECK(f.size() == 31);   // 20 Hz to 20 kHz, 3 per octave: 29.9 intervals, plus the end frequency itself
+    CHECK_NEAR(f.front(), 20.0, 1e-9);
+    CHECK_NEAR(f[3], 40.0, 1e-9);
+    CHECK_NEAR(f.back(), 20000.0, 1e-9);
+    s.sampleRate = 22050;    // the top is limited to 0.45 of the sample rate
+    CHECK_NEAR(steppedFrequencies(s).back(), 22050 * 0.45, 1e-9);
+    s = SteppedSettings();
+    s.fStart = 1000; s.fEnd = 1000;
+    CHECK(steppedFrequencies(s).size() == 1);
+    s.levelSweep = true; s.levelStartDbfs = -30; s.levelDbfs = -3; s.levelStepDb = 6;
+    auto l = steppedLevels(s);
+    CHECK(l.size() == 5);
+    CHECK_NEAR(l.front(), -27.0, 1e-9);   // counted down from the top level, which is always played
+    CHECK_NEAR(l.back(), -3.0, 1e-9);
+
+    std::string err;
+    CHECK(checkSteppedSettings(SteppedSettings(), err));
+    SteppedSettings bad;
+    bad.levelDbfs = 3; CHECK(!checkSteppedSettings(bad, err));
+    bad = SteppedSettings(); bad.fEnd = 10; err.clear(); CHECK(!checkSteppedSettings(bad, err));
+    bad = SteppedSettings(); bad.maxOrder = 1; err.clear(); CHECK(!checkSteppedSettings(bad, err));
+    bad = SteppedSettings(); bad.levelSweep = true; bad.levelStartDbfs = 0; bad.levelDbfs = -10; err.clear();
+    CHECK(!checkSteppedSettings(bad, err));
+
+    // Low tones are held for minCycles cycles, and nothing but the asked output channel plays.
+    SteppedSettings o;
+    o.outChannel = 1;
+    SteppedStimulus st = buildSteppedStimulus(o, 2);
+    CHECK(st.steps.size() == 31 && st.channels.size() == 2);
+    CHECK(st.steps[0].window == size_t(20.0 / 20 * 48000));
+    CHECK(st.steps.back().window == size_t(0.3 * 48000));
+    CHECK(std::all_of(st.channels[0].begin(), st.channels[0].end(), [](double v) { return v == 0; }));
+    double peak = 0;
+    for (double v : st.channels[1]) peak = std::max(peak, std::fabs(v));
+    CHECK_NEAR(20 * std::log10(peak), -12.0, 0.01);
+    CHECK(st.recordFrames > st.channels[1].size());
+}
+
+// What a device with y = x + k x^2 + c x^3, a delay and some noise makes of the stimulus.
+static std::vector<float> steppedThrough(const SteppedStimulus& st, int ch, double k, double c, size_t delay, double noiseDbfs,
+                                         double gain = 1.0) {
+    std::vector<float> rec(st.recordFrames, 0.0f);
+    std::mt19937 rng(7);
+    std::normal_distribution<double> g(0.0, 1.0);
+    double n = noiseDbfs > -190 ? dbToLin(noiseDbfs) : 0;
+    for (size_t i = 0; i < rec.size(); i++) {
+        double x = i >= delay && i - delay < st.channels[size_t(ch)].size() ? st.channels[size_t(ch)][i - delay] : 0;
+        rec[i] = float(gain * (x + k * x * x + c * x * x * x) + n * g(rng));
+    }
+    return rec;
+}
+
+TEST(steppedSineDistortion) {
+    SteppedSettings s;
+    s.fStart = 50; s.fEnd = 8000; s.pointsPerOctave = 1;
+    s.levelDbfs = -6;
+    const double k = 0.02, c = 0.01, A = dbToLin(-6);
+    SteppedStimulus st = buildSteppedStimulus(s, 1);
+    SteppedResult r;
+    std::string err;
+    // Double precision would show the harmonics to -150 dB; the recording is float, so -120 dB is the floor.
+    CHECK(analyseStepped(s, st, steppedThrough(st, 0, k, c, 1234, -200), r, err));
+    CHECK(err.empty());
+    CHECK_NEAR(r.delayMs, 1234 / 48.0, 0.03);
+    CHECK(r.points.size() == st.steps.size());
+    double fund = A + 0.75 * c * A * A * A;
+    double h2 = 20 * std::log10(k * A * A / 2), h3 = 20 * std::log10(c * A * A * A / 4);
+    double thd = 100 * std::sqrt(std::pow(k * A * A / 2, 2) + std::pow(c * A * A * A / 4, 2)) / fund;
+    for (const auto& p : r.points) {
+        CHECK_NEAR(p.fundamentalDb, 20 * std::log10(fund), 0.02);
+        CHECK(!p.harmonicDb.empty());
+        if (p.harmonicDb.size() < 3) continue;
+        CHECK_NEAR(p.harmonicDb[0], h2, 0.05);
+        CHECK_NEAR(p.harmonicDb[1], h3, 0.05);
+        CHECK(p.harmonicDb[2] < -110);            // no fourth harmonic
+        CHECK_NEAR(p.thdPct, thd, 0.002);
+        CHECK_NEAR(p.thdnPct, thd, 0.002);        // no noise: THD+N is THD
+        CHECK(p.noiseDb < -110);
+    }
+    // 8 kHz: harmonics above the Nyquist frequency are left out, not read as aliases.
+    CHECK(r.points.back().harmonicDb.size() == 1);
+
+    // Noise raises THD+N and the noise figure, and leaves THD alone. White noise of -70 dBFS RMS is -67 dB
+    // on the scale where a full-scale sine is 0 dB.
+    CHECK(analyseStepped(s, st, steppedThrough(st, 0, k, c, 300, -70), r, err));
+    const auto& mid = r.points[r.points.size() / 2];
+    CHECK_NEAR(mid.noiseDb, -67.0, 0.6);
+    CHECK_NEAR(mid.thdPct, thd, 0.01);
+    CHECK_NEAR(mid.thdnPct, 100 * std::sqrt(std::pow(thd / 100 * fund, 2) + 2 * std::pow(dbToLin(-70), 2)) / fund, 0.01);
+
+    // Level run: second harmonic distortion grows 1 dB per dB, and the calibration offset moves the levels.
+    SteppedSettings ls;
+    ls.levelSweep = true; ls.levelFreq = 1000; ls.levelStartDbfs = -40; ls.levelDbfs = 0; ls.levelStepDb = 10;
+    ls.inputCalDb = 100;
+    SteppedStimulus lst = buildSteppedStimulus(ls, 1);
+    CHECK(analyseStepped(ls, lst, steppedThrough(lst, 0, 0.01, 0, 48, -200, 0.5), r, err));
+    CHECK(r.levelSweep && r.points.size() == 5);
+    for (size_t i = 0; i < r.points.size(); i++) {
+        double a = dbToLin(-40.0 + 10.0 * double(i));
+        CHECK_NEAR(r.points[i].levelDbfs, -40.0 + 10.0 * double(i), 1e-9);
+        CHECK_NEAR(r.points[i].fundamentalDb, 100 + 20 * std::log10(0.5 * a), 0.02);
+        if (i >= 2) CHECK_NEAR(r.points[i].thdPct, 100 * 0.01 * a / 2, 0.0005);
+    }
+    CHECK(r.warning.empty());
+    CHECK(r.splCalibrated && steppedTable(r).find("Fund SPL") != std::string::npos);
+    CHECK(steppedTable(r).find("Level dBFS") != std::string::npos);
+    // "Not calibrated" in the settings is NaN: the levels stay in dBFS instead of turning into NaN.
+    ls.inputCalDb = std::nan("");
+    SteppedResult un;
+    CHECK(analyseStepped(ls, lst, steppedThrough(lst, 0, 0.01, 0, 48, -200, 0.5), un, err));
+    CHECK(!un.splCalibrated && !un.points.empty() && std::fabs(un.points.back().fundamentalDb + 6.02) < 0.02);
+    std::string csv = steppedCsv(r);
+    CHECK(csv.rfind("frequency_hz,level_dbfs,", 0) == 0);
+    CHECK(std::count(csv.begin(), csv.end(), '\n') == 6);
+
+    // Clipping and silence are reported.
+    CHECK(analyseStepped(ls, lst, steppedThrough(lst, 0, 0, 0, 48, -200, 1.0), r, err));
+    CHECK(r.warning.find("clipped") != std::string::npos);
+    CHECK(!analyseStepped(s, st, std::vector<float>(st.recordFrames, 0.0f), r, err));
+    CHECK(err.find("marker") != std::string::npos);
+}
+
+TEST(steppedSineThroughSim) {
+    // Output 2 of the simulator is wired to input 2: a clean path, so only its noise shows.
+    auto b = audio::makeSimBackend();
+    audio::SteppedRequest r;
+    r.outDevice = "sim-out";
+    r.inDevice = "sim-in";
+    r.settings.fStart = 100; r.settings.fEnd = 6400; r.settings.pointsPerOctave = 1;
+    r.settings.outChannel = 1;
+    r.settings.inChannel = 1;
+    SteppedResult res;
+    std::string err;
+    CHECK(audio::runSteppedMeasurement(*b, r, res, nullptr, err));
+    CHECK(err.empty());
+    CHECK(res.points.size() == 7);
+    CHECK_NEAR(res.delayMs, audio::SimSettings().latencyMs, 0.1);
+    for (const auto& p : res.points) {
+        CHECK_NEAR(p.fundamentalDb, -12.0, 0.05);
+        CHECK(p.thdPct < 0.002);
+        CHECK(p.thdnPct < 0.02);
+    }
+    // Output 1 drives the simulated speaker, which distorts: far more THD than the loopback.
+    r.settings.outChannel = 0;
+    r.settings.inChannel = 0;
+    CHECK(audio::runSteppedMeasurement(*b, r, res, nullptr, err));
+    double worst = 0;
+    for (const auto& p : res.points) worst = std::max(worst, p.thdPct);
+    CHECK(worst > 0.05);
+    // A channel the device does not have is refused before anything plays.
+    r.settings.inChannel = 5;
+    CHECK(!audio::runSteppedMeasurement(*b, r, res, nullptr, err));
+    CHECK(err.find("input channel 6") != std::string::npos);
 }
 
 TEST(decayTimes) {

@@ -41,4 +41,36 @@ bool runSweepMeasurement(Backend& b, const MeasureRequest& r, ProcessResult& out
     return true;
 }
 
+bool runSteppedMeasurement(Backend& b, const SteppedRequest& r, SteppedResult& out, const ProgressFn& progress,
+                           std::string& err) {
+    const auto& s = r.settings;
+    if (!checkSteppedSettings(s, err)) return false;
+    if (s.outChannel + 1 > r.outChannels) {
+        err = "output channel " + std::to_string(s.outChannel + 1) + " is not available (the output has " +
+              std::to_string(r.outChannels) + " channels)";
+        return false;
+    }
+    if (s.inChannel + 1 > r.inChannels) {
+        err = "input channel " + std::to_string(s.inChannel + 1) + " is not available (the input has " +
+              std::to_string(r.inChannels) + " channels)";
+        return false;
+    }
+    SteppedStimulus st = buildSteppedStimulus(s, r.outChannels);
+    PlayRecRequest req;
+    req.outDevice = r.outDevice;
+    req.inDevice = r.inDevice;
+    req.sampleRate = int(s.sampleRate);
+    req.outChannels = r.outChannels;
+    req.inChannels = r.inChannels;
+    req.play = st.channels;
+    req.recordFrames = st.recordFrames;
+    PlayRecResult res;
+    if (!b.playRecord(req, res, progress, err)) return false;
+    if (res.recorded.size() <= size_t(s.inChannel)) {
+        err = "the input delivered no channel " + std::to_string(s.inChannel + 1);
+        return false;
+    }
+    return analyseStepped(s, st, res.recorded[size_t(s.inChannel)], out, err);
+}
+
 }  // namespace eqm::audio
